@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FKMindMap - 导图详情</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .canvas-wrapper { flex: 1; overflow: hidden; position: relative; background: #fafafa; }
+    .canvas { width: 3000px; height: 3000px; position: relative; transform-origin: 0 0; }
+    .canvas.dragging { cursor: grabbing; }
+    .node-card { background: white; border: 2px solid #e5e7eb; border-radius: 14px; padding: 10px 16px; min-width: 100px; max-width: 200px; box-shadow: 0 2px 12px rgba(0,0,0,0.08); position: absolute; transition: box-shadow 0.15s, border-color 0.15s; }
+    .node-card.selected { box-shadow: 0 0 0 3px rgba(59,130,246,0.3); border-color: #3b82f6; }
+    .node-card.center { background: #3b82f6; color: white; border-color: #2563eb; box-shadow: 0 4px 16px rgba(59,130,246,0.4); }
+    .node-card.summarized { border: 2.5px solid #1a1a1a; background: white; }
+    .node-text { font-size: 13px; line-height: 1.5; word-break: break-word; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .node-text.empty { color: #bbb; font-style: italic; }
+    .node-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; margin-top: 6px; border: 1px solid #eee; }
+    .node-remark { font-size: 11px; color: #888; margin-top: 5px; display: flex; align-items: center; gap: 3px; }
+    .fab { position: absolute; width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 22px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); cursor: pointer; transition: transform 0.15s, box-shadow 0.15s; z-index: 50; }
+    .fab:hover { transform: scale(1.08); box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
+    .fab:active { transform: scale(0.96); }
+    .fab-child { background: #3b82f6; color: white; bottom: 24px; right: 24px; }
+    .fab-sibling { background: #10b981; color: white; bottom: 90px; right: 24px; }
+    .bubble-menu { position: absolute; background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); padding: 6px; z-index: 100; display: none; }
+    .bubble-menu.show { display: flex; flex-direction: row; gap: 2px; }
+    .bubble-btn { padding: 8px 12px; border-radius: 8px; font-size: 12px; text-align: center; transition: background 0.15s; white-space: nowrap; }
+    .bubble-btn:hover { background: #f3f4f6; }
+    .bubble-btn.danger { color: #ef4444; }
+    .bubble-btn.danger:hover { background: #fef2f2; }
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 300; display: none; align-items: center; justify-content: center; }
+    .modal-overlay.show { display: flex; }
+    .modal { background: white; border-radius: 16px; padding: 24px; max-width: 340px; width: 90%; box-shadow: 0 12px 48px rgba(0,0,0,0.2); }
+    .modal h3 { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+    .node-card.connect-target { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,0.3); }
+    .node-card.drop-target { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.4); background: rgba(59,130,246,0.1) !important; }
+    .node-card.dragging-node { opacity: 0.7; transform: scale(0.95); }
+    .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1f2937; color: white; font-size: 13px; padding: 8px 16px; border-radius: 9999px; opacity: 0; transition: opacity 0.3s; pointer-events: none; z-index: 400; }
+    .toast.show { opacity: 1; }
+    .connect-hint { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); background: #1f2937; color: white; font-size: 12px; padding: 6px 14px; border-radius: 9999px; opacity: 0; transition: opacity 0.3s; pointer-events: none; z-index: 50; }
+    .connect-hint.show { opacity: 1; }
+    .conn-line { cursor: pointer; }
+    .conn-line.selected { stroke: #3b82f6 !important; stroke-width: 3 !important; }
+    .conn-anchor { cursor: move; fill: white; stroke: #3b82f6; stroke-width: 2; }
+    .conn-anchor:hover { fill: #3b82f6; }
+  </style>
+</head>
+<body class="bg-gray-100 h-screen flex flex-col overflow-hidden">
+
+  <!-- 导航栏 -->
+  <header class="flex items-center justify-between px-3 py-2.5 border-b border-gray-100 bg-white shadow-sm z-10">
+    <div class="flex items-center gap-2">
+      <a href="directory.html" id="btn-back" class="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 transition text-gray-600">
+        <span class="text-lg">←</span>
+      </a>
+      <span id="detail-title" class="text-sm font-medium text-gray-800 max-w-[120px] truncate">未命名导图</span>
+    </div>
+    <div class="flex items-center gap-1">
+      <button id="btn-undo" class="px-3 py-1.5 text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition" title="撤销">↩</button>
+      <button id="btn-redo" class="px-3 py-1.5 text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition" title="重做">↪</button>
+      <button id="btn-save" class="px-3 py-1.5 text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg transition">保存</button>
+      <button id="btn-export" class="px-3 py-1.5 text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition">导出</button>
+    </div>
+  </header>
+
+  <!-- 画布区域 -->
+  <div id="canvas-wrapper" class="canvas-wrapper">
+    <div id="canvas" class="canvas">
+      <svg id="svg-layer" style="position:absolute;left:0;top:0;width:3000px;height:3000px;z-index:0;overflow:visible;">
+        <g id="connections-group"></g>
+        <g id="brace-group"></g>
+      </svg>
+    </div>
+
+    <!-- 右下角悬浮按钮 -->
+    <div id="fab-child" class="fab fab-child" title="添加子节点">+</div>
+    <div id="fab-sibling" class="fab fab-sibling" title="添加同级节点">⊕</div>
+
+    <!-- 节点气泡菜单 -->
+    <div id="node-bubble" class="bubble-menu">
+      <button class="bubble-btn" data-action="connect">🔗 连接其它节点</button>
+      <button class="bubble-btn" data-action="summarize">🔖 概括节点</button>
+      <button class="bubble-btn" data-action="copy">📋 复制</button>
+      <button class="bubble-btn danger" data-action="delete">🗑️ 删除</button>
+      <button class="bubble-btn" data-action="cut">✂️ 剪切</button>
+    </div>
+
+    <!-- 画布空白气泡菜单 -->
+    <div id="canvas-bubble" class="bubble-menu">
+      <button class="bubble-btn" data-action="add-free">➕ 添加自由节点</button>
+    </div>
+
+    <!-- 连接模式提示 -->
+    <div id="connect-hint" class="connect-hint">点击目标节点完成连线</div>
+  </div>
+
+  <!-- 导出弹窗 -->
+  <div id="export-modal" class="modal-overlay">
+    <div class="modal">
+      <h3>导出思维导图</h3>
+      <div class="space-y-2 mb-4">
+        <button id="export-png-btn" class="w-full text-left px-4 py-3 rounded-lg border border-gray-200 hover:bg-blue-50 transition flex items-center gap-3">
+          <span class="text-xl">🖼️</span><div><div class="text-sm font-medium">PNG 图片</div><div class="text-xs text-gray-400">无损图片格式</div></div>
+        </button>
+        <button id="export-jpg-btn" class="w-full text-left px-4 py-3 rounded-lg border border-gray-200 hover:bg-blue-50 transition flex items-center gap-3">
+          <span class="text-xl">🖼️</span><div><div class="text-sm font-medium">JPG 图片</div><div class="text-xs text-gray-400">压缩图片格式</div></div>
+        </button>
+        <button id="export-pdf-btn" class="w-full text-left px-4 py-3 rounded-lg border border-gray-200 hover:bg-blue-50 transition flex items-center gap-3">
+          <span class="text-xl">📄</span><div><div class="text-sm font-medium">PDF 文档</div><div class="text-xs text-gray-400">适合打印和分享</div></div>
+        </button>
+      </div>
+      <div class="flex justify-end">
+        <button id="export-cancel" class="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 rounded-lg">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 备注详情弹窗 -->
+  <div id="remark-modal" class="modal-overlay">
+    <div class="modal">
+      <h3>备注详情</h3>
+      <div id="remark-full-content" class="text-sm text-gray-700 bg-gray-50 rounded-lg p-3 min-h-[80px] max-h-[200px] overflow-y-auto mb-4"></div>
+      <div class="flex justify-end">
+        <button id="remark-close" class="px-4 py-2 text-sm bg-blue-500 text-white rounded-lg hover:bg-blue-600">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 层级限制提示 -->
+  <div id="depth-alert" class="modal-overlay">
+    <div class="modal text-center">
+      <div class="text-4xl mb-3">⚠️</div>
+      <h3>层级已达上限</h3>
+      <p class="text-sm text-gray-600 mt-2">已达到最大层级限制（50层），无法继续添加子节点。</p>
+      <div class="flex justify-center mt-4">
+        <button id="depth-alert-close" class="px-6 py-2 text-sm bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast">操作成功</div>
+
+<script>
+(function() {
+  // 从 URL 参数获取导图信息
+  const params = new URLSearchParams(window.location.search);
+  const mindmapId = params.get('id') || 'unknown';
+  const mindmapName = decodeURIComponent(params.get('name') || '未命名导图');
+  document.getElementById('detail-title').textContent = mindmapName;
+
+  const BRANCH_COLORS = [
+    { bg: '#10b981', border: '#059669', text: '#ffffff' },
+    { bg: '#8b5cf6', border: '#7c3aed', text: '#ffffff' },
+    { bg: '#f59e0b', border: '#d97706', text: '#ffffff' },
+    { bg: '#ef4444', border: '#dc2626', text: '#ffffff' },
+    { bg: '#06b6d4', border: '#0891b2', text: '#ffffff' },
+    { bg: '#ec4899', border: '#db2777', text: '#ffffff' },
+    { bg: '#84cc16', border: '#65a30d', text: '#ffffff' },
+    { bg: '#3b82f6', border: '#2563eb', text: '#ffffff' },
+  ];
+
+  const state = {
+    selectedNodeId: null,
+    clipboard: null,
+    history: [],
+    historyIndex: -1,
+    maxHistory: 20,
+    nodes: [],
+    nextNodeId: 4,
+    connections: [],
+    nextConnId: 1,
+    selectedConnectionId: null, // 当前选中的连线
+    connectionPaths: {}, // 存储连线的自定义路径数据 { connId: { cp1x, cp1y, cp2x, cp2y } }
+    connectionTexts: {}, // 存储连线的文本 { connId: "文本内容" }
+    scale: 1,
+    translateX: 0,
+    translateY: 0,
+    isDragging: false,
+    dragNode: null,
+    dragStartX: 0,
+    dragStartY: 0,
+    isFirstDragMove: true,
+    isConnectMode: false,
+    connectSourceId: null,
+    nodeRemark: {},
+    nodeImages: {},
+    dropTargetId: null,
+    dragOriginalParentId: null,
+    mindmapId,
+    mindmapName
+  };
+
+  const NODE_W = 160;
+  const NODE_H = 60;
+  const LEVEL_GAP_X = 40;
+  const NODE_GAP_Y = 55;
+
+  function isCenterNode(nodeId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    return node && node.isCenter;
+  }
+
+  function getColorForNode(node) {
+    if (node.isCenter) return { bg: '#3b82f6', border: '#2563eb', text: '#ffffff' };
+    let rootBranch = node;
+    while (rootBranch.parentId !== null && !isCenterNode(rootBranch.parentId)) {
+      const parent = state.nodes.find(n => n.id === rootBranch.parentId);
+      if (!parent) break;
+      rootBranch = parent;
+    }
+    if (isCenterNode(rootBranch.parentId)) {
+      const siblings = state.nodes.filter(n => n.parentId === rootBranch.parentId);
+      const idx = siblings.findIndex(n => n.id === rootBranch.id);
+      return BRANCH_COLORS[idx % BRANCH_COLORS.length];
+    }
+    return { bg: '#3b82f6', border: '#2563eb', text: '#ffffff' };
+  }
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2000);
+  }
+
+  function initMindmap() {
+    state.nodes = [
+      { id: 1, text: '中心主题', x: 1420, y: 1400, parentId: null, isCenter: true, children: [2, 3], depth: 0 },
+      { id: 2, text: '分支主题 1', x: 1620, y: 1300, parentId: 1, children: [4], depth: 1 },
+      { id: 3, text: '分支主题 2', x: 1620, y: 1500, parentId: 1, children: [], depth: 1 },
+      { id: 4, text: '子节点 1-1', x: 1820, y: 1300, parentId: 2, children: [], depth: 2 },
+    ];
+    state.nextNodeId = 5;
+    state.connections = [];
+    state.nodeRemark = {};
+    state.nodeImages = {};
+    state.history = [];
+    state.historyIndex = -1;
+    saveHistory();
+    renderAll();
+    fitCanvas();
+  }
+
+  function fitCanvas() {
+    const wrapper = document.getElementById('canvas-wrapper');
+    const cx = wrapper.clientWidth / 2;
+    const cy = wrapper.clientHeight / 2;
+    state.scale = 1;
+    state.translateX = cx - (1420 + NODE_W / 2);
+    state.translateY = cy - (1400 + NODE_H / 2);
+    updateTransform();
+  }
+
+  function updateTransform() {
+    const t = `translate(${state.translateX}px, ${state.translateY}px) scale(${state.scale})`;
+    document.getElementById('canvas').style.transform = t;
+  }
+
+  function renderAll() {
+    renderNodes();
+    renderConnections();
+    renderBraces();
+    // 渲染连线文本
+    Object.keys(state.connectionTexts).forEach(connId => {
+      renderConnectionText(parseInt(connId));
+    });
+  }
+
+  function renderNodes() {
+    const canvas = document.getElementById('canvas');
+    canvas.querySelectorAll('.node-card').forEach(el => el.remove());
+    state.nodes.forEach(node => {
+      const color = getColorForNode(node);
+      const isSelected = state.selectedNodeId === node.id;
+      const isConnectTarget = state.isConnectMode && state.connectSourceId !== node.id;
+      const isDropTarget = state.dropTargetId === node.id;
+      const isDraggingNode = state.dragNode && state.dragNode.id === node.id;
+      const el = document.createElement('div');
+      el.className = 'node-card' + (node.isCenter ? ' center' : '') + (node.summarized ? ' summarized' : '') + (isSelected ? ' selected' : '') + (isConnectTarget ? ' connect-target' : '') + (isDropTarget ? ' drop-target' : '') + (isDraggingNode ? ' dragging-node' : '');
+      el.dataset.id = node.id;
+      el.style.left = node.x + 'px';
+      el.style.top = node.y + 'px';
+      el.style.zIndex = node.isCenter ? 10 : 5;
+      if (!node.isCenter) {
+        el.style.background = color.bg;
+        el.style.borderColor = color.border;
+        el.style.color = color.text;
+      }
+      const textEl = document.createElement('div');
+      textEl.className = 'node-text' + (node.text ? '' : ' empty');
+      textEl.textContent = node.text || '点击编辑';
+      el.appendChild(textEl);
+      if (state.nodeRemark[node.id]) {
+        const rem = document.createElement('div');
+        rem.className = 'node-remark';
+        rem.style.color = node.isCenter ? '#ddd' : '#aaffaa';
+        rem.innerHTML = '<span>📝</span>有备注';
+        rem.addEventListener('dblclick', (e) => { e.stopPropagation(); showRemarkDetail(node.id); });
+        el.appendChild(rem);
+      }
+      if (state.nodeImages[node.id]) {
+        const img = document.createElement('img');
+        img.className = 'node-thumb';
+        img.src = state.nodeImages[node.id];
+        el.appendChild(img);
+      }
+      el.addEventListener('click', (e) => { e.stopPropagation(); handleNodeClick(node, el); });
+      el.addEventListener('dblclick', (e) => { e.stopPropagation(); handleNodeDblClick(node, el); });
+      canvas.appendChild(el);
+    });
+  }
+
+  function renderConnections() {
+    const svgLayer = document.getElementById('svg-layer');
+    const g = document.getElementById('connections-group');
+    g.innerHTML = '';
+    // 定义箭头标记
+    let defs = svgLayer.querySelector('defs');
+    if (!defs) {
+      defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      svgLayer.insertBefore(defs, svgLayer.firstChild);
+    }
+    defs.innerHTML = `
+      <marker id="arrow-black" markerWidth="5" markerHeight="3.5" refX="2" refY="1.75" orient="auto">
+        <polygon points="0 0, 5 1.75, 0 3.5" fill="#1a1a1a"/>
+      </marker>
+    `;
+    console.log('renderConnections called, connections:', state.connections.length, 'nodes:', state.nodes.length);
+    state.nodes.forEach(node => {
+      if (node.parentId == null) return;
+      const parent = state.nodes.find(n => n.id === node.parentId);
+      if (!parent) return;
+      drawCurve(g, parent, node, '#94a3b8', 2.5, false);
+    });
+    state.connections.forEach(conn => {
+      const from = state.nodes.find(n => n.id === conn.from);
+      const to = state.nodes.find(n => n.id === conn.to);
+      console.log('Connection:', conn, 'from:', from, 'to:', to);
+      if (from && to) drawCurve(g, from, to, '#1a1a1a', 2.5, true, conn.id);
+    });
+  }
+
+  function drawCurve(g, from, to, color, width, dashed, connId) {
+    try {
+    const fromEl = document.querySelector(`[data-id="${from.id}"]`);
+    const toEl = document.querySelector(`[data-id="${to.id}"]`);
+    if (!fromEl || !toEl) { console.warn('drawCurve: element not found', from.id, toEl ? to.id : 'null'); return; }
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+    const canvasRect = document.getElementById('canvas').getBoundingClientRect();
+    const fx = fromRect.right - canvasRect.left;
+    const fy = fromRect.top + fromRect.height / 2 - canvasRect.top;
+    const isDashed = !!connId; // 有connId的是虚线
+    const tx = isDashed ? toRect.right - canvasRect.left : toRect.left - canvasRect.left; // 虚线指向右侧边框，普通线指向左侧边框
+    const ty = toRect.top + toRect.height / 2 - canvasRect.top;
+    const offset = Math.min(Math.abs(tx - fx) * 0.5, 100);
+    // 检查是否有自定义控制点
+    const pathData = isDashed && connId ? state.connectionPaths[connId] : null;
+    const cp1x = pathData?.cp1x ?? (fx + offset);
+    const cp1y = pathData?.cp1y ?? fy;
+    const cp2x = pathData?.cp2x ?? (tx - offset);
+    const cp2y = pathData?.cp2y ?? ty;
+    const d = `M ${fx} ${fy} C ${cp1x} ${cp1y} ${cp2x} ${cp2y} ${tx} ${ty}`;
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    line.setAttribute('d', d);
+    line.setAttribute('stroke', color);
+    line.setAttribute('stroke-width', width);
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke-linecap', 'round');
+    if (isDashed) {
+      line.setAttribute('stroke-dasharray', '6,4');
+      line.setAttribute('marker-end', 'url(#arrow-black)');
+      line.setAttribute('data-conn-id', connId);
+      line.style.cursor = 'pointer';
+      line.style.pointerEvents = 'stroke';
+      line.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        selectConnection(connId);
+        showConnectionBubble();
+      });
+      line.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        handleConnectionDblClick(connId);
+      });
+    }
+    g.appendChild(line);
+    console.log('drawCurve added path:', d);
+    } catch(e) { console.error('drawCurve error:', e); }
+  }
+
+  function handleConnectionDblClick(connId) {
+    const conn = state.connections.find(c => c.id === connId);
+    if (!conn) return;
+    const from = state.nodes.find(n => n.id === conn.from);
+    const to = state.nodes.find(n => n.id === conn.to);
+    if (!from || !to) return;
+    const fromEl = document.querySelector(`[data-id="${from.id}"]`);
+    const toEl = document.querySelector(`[data-id="${to.id}"]`);
+    if (!fromEl || !toEl) return;
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+    const canvasRect = document.getElementById('canvas').getBoundingClientRect();
+    const fx = fromRect.right - canvasRect.left;
+    const fy = fromRect.top + fromRect.height / 2 - canvasRect.top;
+    const isDashed = true;
+    const tx = isDashed ? toRect.right - canvasRect.left : toRect.left - canvasRect.left;
+    const ty = toRect.top + toRect.height / 2 - canvasRect.top;
+    const pathData = state.connectionPaths[connId] || {};
+    const cp1x = pathData.cp1x || fx + Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp1y = pathData.cp1y || fy;
+    const cp2x = pathData.cp2x || tx - Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp2y = pathData.cp2y || ty;
+    const midX = 0.125 * fx + 0.375 * cp1x + 0.375 * cp2x + 0.125 * tx;
+    const midY = 0.125 * fy + 0.375 * cp1y + 0.375 * cp2y + 0.125 * ty;
+    showConnectionTextInput(connId, midX, midY);
+  }
+
+  function showConnectionBubble() {
+    const bubble = document.getElementById('node-bubble');
+    bubble.innerHTML = ''; // 清空现有按钮
+    const deleteBtn = document.createElement('button');
+    deleteBtn.className = 'bubble-btn danger';
+    deleteBtn.textContent = '🗑️ 删除';
+    deleteBtn.addEventListener('click', () => {
+      deleteSelectedConnection();
+    });
+    bubble.appendChild(deleteBtn);
+    bubble.style.left = '50%';
+    bubble.style.top = 'auto';
+    bubble.style.bottom = '10px';
+    bubble.style.transform = 'translateX(-50%)';
+    bubble.classList.add('show');
+  }
+
+  function deleteSelectedConnection() {
+    if (state.selectedConnectionId === null) return;
+    const connId = state.selectedConnectionId;
+    state.connections = state.connections.filter(c => c.id !== connId);
+    delete state.connectionPaths[connId];
+    delete state.connectionTexts[connId];
+    state.selectedConnectionId = null;
+    document.getElementById('node-bubble').classList.remove('show');
+    showToast('连线已删除');
+    renderAll();
+  }
+
+  function showConnectionTextInput(connId, midX, midY) {
+    const existingInput = document.getElementById('conn-text-input');
+    if (existingInput) existingInput.remove();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'conn-text-input';
+    input.maxLength = 15;
+    input.value = state.connectionTexts[connId] || '';
+    input.placeholder = '最多15字';
+    input.style.cssText = `
+      position: absolute;
+      left: ${midX}px;
+      top: ${midY - 15}px;
+      min-width: 120px;
+      background: white;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      text-align: center;
+      z-index: 200;
+      transform: translateX(-50%);
+    `;
+    document.getElementById('canvas').appendChild(input);
+    input.focus();
+    input.addEventListener('blur', () => saveConnectionText(connId, input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        saveConnectionText(connId, input.value);
+      } else if (e.key === 'Escape') {
+        input.remove();
+      }
+    });
+  }
+
+  function saveConnectionText(connId, text) {
+    const input = document.getElementById('conn-text-input');
+    if (input) input.remove();
+    if (!text.trim()) {
+      delete state.connectionTexts[connId];
+    } else {
+      state.connectionTexts[connId] = text.trim();
+    }
+    renderConnectionText(connId);
+    renderAll();
+  }
+
+  function renderConnectionText(connId) {
+    const conn = state.connections.find(c => c.id === connId);
+    if (!conn) return;
+    const text = state.connectionTexts[connId];
+    const from = state.nodes.find(n => n.id === conn.from);
+    const to = state.nodes.find(n => n.id === conn.to);
+    if (!from || !to) return;
+    const fromEl = document.querySelector(`[data-id="${from.id}"]`);
+    const toEl = document.querySelector(`[data-id="${to.id}"]`);
+    if (!fromEl || !toEl) return;
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+    const canvasRect = document.getElementById('canvas').getBoundingClientRect();
+    const fx = fromRect.right - canvasRect.left;
+    const fy = fromRect.top + fromRect.height / 2 - canvasRect.top;
+    const tx = toRect.right - canvasRect.left;
+    const ty = toRect.top + toRect.height / 2 - canvasRect.top;
+    const pathData = state.connectionPaths[connId] || {};
+    const cp1x = pathData.cp1x || fx + Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp1y = pathData.cp1y || fy;
+    const cp2x = pathData.cp2x || tx - Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp2y = pathData.cp2y || ty;
+    const midX = 0.125 * fx + 0.375 * cp1x + 0.375 * cp2x + 0.125 * tx;
+    const midY = 0.125 * fy + 0.375 * cp1y + 0.375 * cp2y + 0.125 * ty;
+
+    let g = document.querySelector(`g[data-conn-id="${connId}"]`);
+    if (!g) {
+      g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('data-conn-id', connId);
+      const textEl = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      textEl.setAttribute('text-anchor', 'middle');
+      textEl.setAttribute('dominant-baseline', 'middle');
+      textEl.setAttribute('fill', '#1a1a1a');
+      textEl.setAttribute('font-size', '12');
+      textEl.setAttribute('font-family', 'sans-serif');
+      g.appendChild(textEl);
+      document.getElementById('svg-layer').appendChild(g);
+    }
+    const textEl = g.querySelector('text');
+    textEl.setAttribute('x', midX);
+    textEl.setAttribute('y', midY);
+    textEl.textContent = text || '';
+  }
+
+  function renderBraces() {
+    const g = document.getElementById('brace-group');
+    g.innerHTML = '';
+    state.nodes.forEach(node => {
+      if (!node.summarized) return;
+      const x = node.x + NODE_W + 8;
+      const y = node.y + 5;
+      const h = NODE_H - 10;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      const braceD = `M ${x} ${y} L ${x + 12} ${y} Q ${x + 20} ${y} ${x + 20} ${y + h / 2} Q ${x + 20} ${y + h} ${x + 12} ${y + h} L ${x} ${y + h}`;
+      path.setAttribute('d', braceD);
+      path.setAttribute('stroke', '#1a1a1a');
+      path.setAttribute('stroke-width', 2);
+      path.setAttribute('fill', 'none');
+      g.appendChild(path);
+    });
+  }
+
+  function handleNodeClick(node, el) {
+    console.log('handleNodeClick:', node.id, 'isConnectMode:', state.isConnectMode, 'connectSourceId:', state.connectSourceId);
+    if (state.isConnectMode && state.connectSourceId !== node.id) {
+      console.log('Adding connection from', state.connectSourceId, 'to', node.id);
+      state.connections.push({ id: state.nextConnId++, from: state.connectSourceId, to: node.id });
+      exitConnectMode();
+      showToast('连线已创建');
+      renderAll();
+      saveHistory();
+      return;
+    }
+    // 如果点击已选中的节点，直接开始拖拽
+    if (state.selectedNodeId === node.id) {
+      startDragNode(node, el);
+      return;
+    }
+    selectNode(node, el);
+    // 恢复节点气泡菜单内容
+    const bubble = document.getElementById('node-bubble');
+    bubble.innerHTML = `
+      <button class="bubble-btn" data-action="connect">🔗 连接其它节点</button>
+      <button class="bubble-btn" data-action="summarize">🔖 概括节点</button>
+      <button class="bubble-btn" data-action="copy">📋 复制</button>
+      <button class="bubble-btn danger" data-action="delete">🗑️ 删除</button>
+      <button class="bubble-btn" data-action="cut">✂️ 剪切</button>
+    `;
+    // 重新绑定事件
+    document.querySelectorAll('#node-bubble .bubble-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const action = btn.dataset.action;
+        const nid = state.selectedNodeId;
+        if (!nid) return;
+        document.getElementById('node-bubble').classList.remove('show');
+        if (action === 'delete') deleteNode(nid);
+        else if (action === 'copy') { state.clipboard = JSON.parse(JSON.stringify(state.nodes.find(n => n.id === nid))); showToast('已复制'); }
+        else if (action === 'cut') { state.clipboard = JSON.parse(JSON.stringify(state.nodes.find(n => n.id === nid))); deleteNode(nid); showToast('已剪切'); }
+        else if (action === 'connect') enterConnectMode(nid);
+        else if (action === 'summarize') applySummarize(nid);
+      });
+    });
+    bubble.style.left = '50%';
+    bubble.style.top = 'auto';
+    bubble.style.bottom = '10px';
+    bubble.style.transform = 'translateX(-50%)';
+    bubble.classList.add('show');
+  }
+
+  function selectNode(node, el) {
+    state.selectedNodeId = node.id;
+    document.getElementById('node-bubble').classList.remove('show');
+    renderNodes();
+  }
+
+  function deselectNode() {
+    state.selectedNodeId = null;
+    document.getElementById('node-bubble').classList.remove('show');
+    exitConnectMode();
+    renderNodes();
+  }
+
+  function handleNodeDblClick(node, el) {
+    if (state.nodeRemark[node.id]) { showRemarkDetail(node.id); return; }
+    editNodeText(node, el);
+  }
+
+  function editNodeText(node, el) {
+    const textEl = el.querySelector('.node-text');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = node.text || '';
+    input.maxLength = 300;
+    input.className = 'border-2 border-blue-400 rounded px-2 py-1 text-sm w-full outline-none';
+    input.style.minWidth = '80px';
+    textEl.innerHTML = '';
+    textEl.appendChild(input);
+    input.focus();
+    input.select();
+    input.addEventListener('blur', () => {
+      node.text = input.value.trim() || node.text;
+      renderNodes();
+      saveHistory();
+    });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+  }
+
+  function startDragNode(node, el) {
+    state.isDragging = true;
+    state.dragNode = node;
+    state.dragOriginalParentId = node.parentId;
+    // 断开与原父节点的连接，临时设为无父节点（视觉上）
+    node.parentId = null;
+    state.dragStartX = 0;
+    state.dragStartY = 0;
+    state.isFirstDragMove = true;
+    document.getElementById('canvas').classList.add('dragging');
+    document.getElementById('node-bubble').classList.remove('show');
+    el.classList.add('dragging-node');
+    renderConnections(); // 重绘连接线，断开与父节点的连线
+  }
+
+  document.querySelectorAll('#node-bubble .bubble-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation(); // 阻止事件冒泡，避免触发 canvas-wrapper 的点击处理
+      const action = btn.dataset.action;
+      const nid = state.selectedNodeId;
+      if (!nid) return;
+      document.getElementById('node-bubble').classList.remove('show');
+      if (action === 'delete') deleteNode(nid);
+      else if (action === 'copy') { state.clipboard = JSON.parse(JSON.stringify(state.nodes.find(n => n.id === nid))); showToast('已复制'); }
+      else if (action === 'cut') { state.clipboard = JSON.parse(JSON.stringify(state.nodes.find(n => n.id === nid))); deleteNode(nid); showToast('已剪切'); }
+      else if (action === 'connect') enterConnectMode(nid);
+      else if (action === 'summarize') applySummarize(nid);
+    });
+  });
+
+  function enterConnectMode(nodeId) {
+    state.isConnectMode = true;
+    state.connectSourceId = nodeId;
+    console.log('enterConnectMode, sourceId:', nodeId);
+    document.getElementById('connect-hint').classList.add('show');
+    renderAll();
+    showToast('现在点击目标节点');
+  }
+
+  function exitConnectMode() {
+    state.isConnectMode = false;
+    state.connectSourceId = null;
+    document.getElementById('connect-hint').classList.remove('show');
+  }
+
+  function deleteNode(nodeId) {
+    const toDel = collectChildren(nodeId);
+    state.nodes = state.nodes.filter(n => !toDel.includes(n.id));
+    state.connections = state.connections.filter(c => c.from !== nodeId && c.to !== nodeId);
+    state.selectedNodeId = null;
+    renderAll();
+    saveHistory();
+    showToast('已删除');
+  }
+
+  function collectChildren(nodeId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node) return [];
+    let ids = [nodeId];
+    if (node.children) node.children.forEach(cid => { ids = ids.concat(collectChildren(cid)); });
+    return ids;
+  }
+
+  function applySummarize(nodeId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    node.summarized = true;
+    node.summarizedChild = state.nextNodeId++;
+    const newNode = {
+      id: node.summarizedChild, text: '概括节点',
+      x: node.x + NODE_W + 40, y: node.y + NODE_H / 2 - 30,
+      parentId: nodeId, children: [], depth: (node.depth || 0) + 1, summarized: true
+    };
+    state.nodes.push(newNode);
+    renderAll();
+    saveHistory();
+    showToast('已添加概括节点');
+  }
+
+  document.getElementById('canvas-wrapper').addEventListener('click', (e) => {
+    const target = e.target;
+    const isCanvas = target.id === 'canvas-wrapper' || target.id === 'canvas' || target.tagName === 'svg';
+    // 如果点击的是节点，不处理（节点自己的点击处理器会处理）
+    if (target.closest('.node-card')) return;
+    // 如果点击的是连线锚点，不处理
+    if (target.closest('.conn-anchor')) return;
+    if (state.isConnectMode) { exitConnectMode(); renderNodes(); return; }
+    deselectConnection();
+    if (isCanvas) {
+      if (state.isDragging) return;
+      deselectNode();
+      const wrapper = document.getElementById('canvas-wrapper');
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const bubble = document.getElementById('canvas-bubble');
+      const x = e.clientX - wrapperRect.left;
+      const y = e.clientY - wrapperRect.top;
+      bubble.style.left = Math.max(10, Math.min(x - 60, wrapperRect.width - 150)) + 'px';
+      bubble.style.top = Math.max(10, Math.min(y - 30, wrapperRect.height - 80)) + 'px';
+      bubble.classList.add('show');
+    }
+  });
+
+  // 连线点击选中
+  document.getElementById('connections-group').addEventListener('click', (e) => {
+    const path = e.target.closest('path[data-conn-id]');
+    if (!path) return;
+    e.stopPropagation();
+    const connId = parseInt(path.getAttribute('data-conn-id'));
+    selectConnection(connId);
+  });
+
+  function selectConnection(connId) {
+    state.selectedConnectionId = connId;
+    renderConnections();
+    showConnectionAnchors(connId);
+  }
+
+  function deselectConnection() {
+    if (state.selectedConnectionId !== null) {
+      state.selectedConnectionId = null;
+      removeConnectionAnchors();
+      // 恢复节点气泡菜单
+      const bubble = document.getElementById('node-bubble');
+      bubble.innerHTML = `
+        <button class="bubble-btn" data-action="connect">🔗 连接其它节点</button>
+        <button class="bubble-btn" data-action="summarize">🔖 概括节点</button>
+        <button class="bubble-btn" data-action="copy">📋 复制</button>
+        <button class="bubble-btn danger" data-action="delete">🗑️ 删除</button>
+        <button class="bubble-btn" data-action="cut">✂️ 剪切</button>
+      `;
+      document.querySelectorAll('#node-bubble .bubble-btn').forEach(btn => {
+        btn.addEventListener('click', () => handleBubbleAction(btn.dataset.action));
+      });
+      renderConnections();
+    }
+  }
+
+  function showConnectionAnchors(connId) {
+    removeConnectionAnchors();
+    const conn = state.connections.find(c => c.id === connId);
+    if (!conn) return;
+    const from = state.nodes.find(n => n.id === conn.from);
+    const to = state.nodes.find(n => n.id === conn.to);
+    if (!from || !to) return;
+    const fromEl = document.querySelector(`[data-id="${from.id}"]`);
+    const toEl = document.querySelector(`[data-id="${to.id}"]`);
+    if (!fromEl || !toEl) return;
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+    const canvasRect = document.getElementById('canvas').getBoundingClientRect();
+    const fx = fromRect.right - canvasRect.left;
+    const fy = fromRect.top + fromRect.height / 2 - canvasRect.top;
+    const isDashed = !!connId; // 有connId的是虚线
+    const tx = isDashed ? toRect.right - canvasRect.left : toRect.left - canvasRect.left; // 虚线指向右侧边框，普通线指向左侧边框
+    const ty = toRect.top + toRect.height / 2 - canvasRect.top;
+    const pathData = state.connectionPaths[connId] || {};
+    const cp1x = pathData.cp1x || fx + Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp1y = pathData.cp1y || fy;
+    const cp2x = pathData.cp2x || tx - Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp2y = pathData.cp2y || ty;
+    const g = document.getElementById('connections-group');
+    // 锚点1
+    const a1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    a1.setAttribute('cx', cp1x); a1.setAttribute('cy', cp1y); a1.setAttribute('r', 6);
+    a1.setAttribute('class', 'conn-anchor');
+    a1.setAttribute('data-anchor', 'cp1');
+    a1.setAttribute('data-conn-id', connId);
+    // 锚点2
+    const a2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    a2.setAttribute('cx', cp2x); a2.setAttribute('cy', cp2y); a2.setAttribute('r', 6);
+    a2.setAttribute('class', 'conn-anchor');
+    a2.setAttribute('data-anchor', 'cp2');
+    a2.setAttribute('data-conn-id', connId);
+    g.appendChild(a1);
+    g.appendChild(a2);
+    // 添加拖拽锚点事件
+    [a1, a2].forEach(anchor => {
+      anchor.addEventListener('mousedown', (e) => { e.stopPropagation(); startDragAnchor(e, anchor, connId); });
+    });
+  }
+
+  function removeConnectionAnchors() {
+    document.querySelectorAll('.conn-anchor').forEach(a => a.remove());
+  }
+
+  let dragAnchorConnId = null;
+  let dragAnchorName = null;
+  let anchorStartX = 0, anchorStartY = 0;
+
+  function startDragAnchor(e, anchor, connId) {
+    dragAnchorConnId = connId;
+    dragAnchorName = anchor.getAttribute('data-anchor');
+    anchorStartX = e.clientX;
+    anchorStartY = e.clientY;
+    document.addEventListener('mousemove', handleAnchorDrag);
+    document.addEventListener('mouseup', stopDragAnchor);
+  }
+
+  function handleAnchorDrag(e) {
+    if (dragAnchorConnId === null) return;
+    const conn = state.connections.find(c => c.id === dragAnchorConnId);
+    if (!conn) return;
+    const from = state.nodes.find(n => n.id === conn.from);
+    const to = state.nodes.find(n => n.id === conn.to);
+    if (!from || !to) return;
+    const fromEl = document.querySelector(`[data-id="${from.id}"]`);
+    const toEl = document.querySelector(`[data-id="${to.id}"]`);
+    if (!fromEl || !toEl) return;
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+    const canvasRect = document.getElementById('canvas').getBoundingClientRect();
+    const fx = fromRect.right - canvasRect.left;
+    const fy = fromRect.top + fromRect.height / 2 - canvasRect.top;
+    const isDashed = !!dragAnchorConnId; // 用全局变量判断是否是虚线
+    const tx = isDashed ? toRect.right - canvasRect.left : toRect.left - canvasRect.left; // 虚线指向右侧边框，普通线指向左侧边框
+    const ty = toRect.top + toRect.height / 2 - canvasRect.top;
+    const cp1x = state.connectionPaths[dragAnchorConnId]?.cp1x || fx + Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp1y = state.connectionPaths[dragAnchorConnId]?.cp1y || fy;
+    const cp2x = state.connectionPaths[dragAnchorConnId]?.cp2x || tx - Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp2y = state.connectionPaths[dragAnchorConnId]?.cp2y || ty;
+    const dx = e.clientX - anchorStartX;
+    const dy = e.clientY - anchorStartY;
+    if (!state.connectionPaths[dragAnchorConnId]) {
+      state.connectionPaths[dragAnchorConnId] = {};
+    }
+    if (dragAnchorName === 'cp1') {
+      state.connectionPaths[dragAnchorConnId].cp1x = cp1x + dx;
+      state.connectionPaths[dragAnchorConnId].cp1y = cp1y + dy;
+      anchorStartX = e.clientX;
+      anchorStartY = e.clientY;
+    } else {
+      state.connectionPaths[dragAnchorConnId].cp2x = cp2x + dx;
+      state.connectionPaths[dragAnchorConnId].cp2y = cp2y + dy;
+      anchorStartX = e.clientX;
+      anchorStartY = e.clientY;
+    }
+    // 更新锚点位置
+    const anchorEl = document.querySelector(`.conn-anchor[data-anchor="${dragAnchorName}"]`);
+    if (anchorEl) {
+      anchorEl.setAttribute('cx', dragAnchorName === 'cp1' ? state.connectionPaths[dragAnchorConnId].cp1x : state.connectionPaths[dragAnchorConnId].cp2x);
+      anchorEl.setAttribute('cy', dragAnchorName === 'cp1' ? state.connectionPaths[dragAnchorConnId].cp1y : state.connectionPaths[dragAnchorConnId].cp2y);
+    }
+    // 更新线条
+    updateConnectionPath(dragAnchorConnId);
+    // 更新文本位置
+    if (state.connectionTexts[dragAnchorConnId]) {
+      renderConnectionText(dragAnchorConnId);
+    }
+  }
+
+  function stopDragAnchor() {
+    dragAnchorConnId = null;
+    dragAnchorName = null;
+    document.removeEventListener('mousemove', handleAnchorDrag);
+    document.removeEventListener('mouseup', stopDragAnchor);
+    saveHistory();
+  }
+
+  function updateConnectionPath(connId) {
+    const conn = state.connections.find(c => c.id === connId);
+    if (!conn) return;
+    const from = state.nodes.find(n => n.id === conn.from);
+    const to = state.nodes.find(n => n.id === conn.to);
+    if (!from || !to) return;
+    const fromEl = document.querySelector(`[data-id="${from.id}"]`);
+    const toEl = document.querySelector(`[data-id="${to.id}"]`);
+    if (!fromEl || !toEl) return;
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+    const canvasRect = document.getElementById('canvas').getBoundingClientRect();
+    const fx = fromRect.right - canvasRect.left;
+    const fy = fromRect.top + fromRect.height / 2 - canvasRect.top;
+    const isDashed = !!connId; // 有connId的是虚线
+    const tx = isDashed ? toRect.right - canvasRect.left : toRect.left - canvasRect.left; // 虚线指向右侧边框，普通线指向左侧边框
+    const ty = toRect.top + toRect.height / 2 - canvasRect.top;
+    const pathData = state.connectionPaths[connId] || {};
+    const cp1x = pathData.cp1x || fx + Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp1y = pathData.cp1y || fy;
+    const cp2x = pathData.cp2x || tx - Math.min(Math.abs(tx - fx) * 0.5, 100);
+    const cp2y = pathData.cp2y || ty;
+    const d = `M ${fx} ${fy} C ${cp1x} ${cp1y} ${cp2x} ${cp2y} ${tx} ${ty}`;
+    const pathEl = document.querySelector(`path[data-conn-id="${connId}"]`);
+    if (pathEl) pathEl.setAttribute('d', d);
+  }
+
+  document.querySelectorAll('#canvas-bubble .bubble-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.action === 'add-free') {
+        const wrapper = document.getElementById('canvas-wrapper');
+        const cx = wrapper.clientWidth / 2;
+        const cy = wrapper.clientHeight / 2;
+        const worldX = (cx - state.translateX) / state.scale - NODE_W / 2;
+        const worldY = (cy - state.translateY) / state.scale - NODE_H / 2;
+        state.nodes.push({ id: state.nextNodeId++, text: '新节点', x: worldX, y: worldY, parentId: null, children: [], depth: 0 });
+        renderAll();
+        saveHistory();
+        showToast('已添加自由节点');
+      }
+      document.getElementById('canvas-bubble').classList.remove('show');
+    });
+  });
+
+  function addChildNode(parentId) {
+    const parent = state.nodes.find(n => n.id === parentId);
+    if (!parent) return;
+    if (parent.depth >= 49) { document.getElementById('depth-alert').classList.add('show'); return; }
+    const siblings = state.nodes.filter(n => n.parentId === parentId);
+    const startY = parent.y - (siblings.length * (NODE_H + NODE_GAP_Y)) / 2;
+    const newY = startY + siblings.length * (NODE_H + NODE_GAP_Y);
+    const newId = state.nextNodeId++;
+    state.nodes.push({ id: newId, text: '新节点', x: parent.x + LEVEL_GAP_X + NODE_W, y: newY, parentId: parentId, children: [], depth: parent.depth + 1 });
+    parent.children.push(newId);
+    autoLayoutChildren(newId);
+    renderAll();
+    saveHistory();
+    return newId;
+  }
+
+  function autoLayoutChildren(nodeId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node || !node.children || node.children.length === 0) return;
+    const totalH = node.children.length * (NODE_H + NODE_GAP_Y) - NODE_GAP_Y;
+    const startY = node.y + NODE_H / 2 - totalH / 2;
+    node.children.forEach((cid, i) => {
+      const child = state.nodes.find(n => n.id === cid);
+      if (child) {
+        child.x = node.x + LEVEL_GAP_X + NODE_W;
+        child.y = startY + i * (NODE_H + NODE_GAP_Y);
+        autoLayoutChildren(cid);
+      }
+    });
+  }
+
+  document.getElementById('fab-child').addEventListener('click', () => {
+    if (!state.selectedNodeId) { showToast('请先选择父节点'); return; }
+    const newId = addChildNode(state.selectedNodeId);
+    if (newId) { deselectNode(); selectNodeById(newId); }
+  });
+
+  document.getElementById('fab-sibling').addEventListener('click', () => {
+    if (!state.selectedNodeId) { showToast('请先选择一个节点'); return; }
+    const current = state.nodes.find(n => n.id === state.selectedNodeId);
+    if (!current || current.parentId == null) { showToast('中心节点不能添加同级节点'); return; }
+    const newId = addSiblingNode(state.selectedNodeId);
+    if (newId) { deselectNode(); selectNodeById(newId); }
+  });
+
+  function addSiblingNode(nodeId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node || node.parentId == null) return;
+    const parent = state.nodes.find(n => n.id === node.parentId);
+    if (!parent) return;
+    const newId = state.nextNodeId++;
+    state.nodes.push({ id: newId, text: '新节点', x: node.x, y: node.y, parentId: node.parentId, children: [], depth: node.depth });
+    const idx = parent.children.indexOf(nodeId);
+    parent.children.splice(idx + 1, 0, newId);
+    relayoutChildren(parent.id);
+    renderAll();
+    saveHistory();
+    return newId;
+  }
+
+  function relayoutChildren(parentId) {
+    const parent = state.nodes.find(n => n.id === parentId);
+    if (!parent || !parent.children || parent.children.length === 0) return;
+    const totalH = parent.children.length * (NODE_H + NODE_GAP_Y) - NODE_GAP_Y;
+    const startY = parent.y + NODE_H / 2 - totalH / 2;
+    parent.children.forEach((cid, i) => {
+      const child = state.nodes.find(n => n.id === cid);
+      if (child) {
+        child.x = parent.x + LEVEL_GAP_X + NODE_W;
+        child.y = startY + i * (NODE_H + NODE_GAP_Y);
+        relayoutChildren(child.id);
+      }
+    });
+  }
+
+  function selectNodeById(id) { state.selectedNodeId = id; renderNodes(); }
+
+  document.getElementById('btn-undo').addEventListener('click', undo);
+  document.getElementById('btn-redo').addEventListener('click', redo);
+  document.getElementById('btn-save').addEventListener('click', () => { saveHistory(); showToast('已保存'); });
+  document.getElementById('btn-export').addEventListener('click', () => document.getElementById('export-modal').classList.add('show'));
+  document.getElementById('export-cancel').addEventListener('click', () => document.getElementById('export-modal').classList.remove('show'));
+  ['png', 'jpg', 'pdf'].forEach(fmt => {
+    document.getElementById('export-' + fmt + '-btn').addEventListener('click', () => {
+      document.getElementById('export-modal').classList.remove('show');
+      showToast('正在导出 ' + fmt.toUpperCase() + '...');
+    });
+  });
+
+  let lastPinchDist = 0;
+  let panStartX = 0, panStartY = 0, isPanning = false;
+  const wrapper = document.getElementById('canvas-wrapper');
+
+  wrapper.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) lastPinchDist = getPinchDist(e);
+    else if (e.touches.length === 1 && !state.isDragging) { panStartX = e.touches[0].clientX - state.translateX; panStartY = e.touches[0].clientY - state.translateY; }
+  }, { passive: true });
+  wrapper.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2) {
+      const d = getPinchDist(e);
+      state.scale = Math.max(0.2, Math.min(3, state.scale + (d - lastPinchDist) * 0.005));
+      lastPinchDist = d;
+      updateTransform();
+    } else if (e.touches.length === 1 && !state.isDragging) {
+      state.translateX = e.touches[0].clientX - panStartX;
+      state.translateY = e.touches[0].clientY - panStartY;
+      updateTransform();
+    }
+  }, { passive: true });
+
+  wrapper.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.scale = Math.max(0.2, Math.min(3, state.scale + (e.deltaY > 0 ? -0.1 : 0.1)));
+    updateTransform();
+  }, { passive: false });
+
+  wrapper.addEventListener('mousedown', (e) => {
+    if (e.target === wrapper || e.target.id === 'canvas' || e.target.tagName === 'svg') {
+      isPanning = true;
+      panStartX = e.clientX - state.translateX;
+      panStartY = e.clientY - state.translateY;
+      wrapper.style.cursor = 'grabbing';
+    }
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (isPanning) {
+      state.translateX = e.clientX - panStartX;
+      state.translateY = e.clientY - panStartY;
+      updateTransform();
+    }
+    if (state.isDragging && state.dragNode) {
+      let dx, dy;
+      if (state.isFirstDragMove) {
+        state.dragStartX = e.clientX;
+        state.dragStartY = e.clientY;
+        state.isFirstDragMove = false;
+        dx = 0;
+        dy = 0;
+      } else {
+        dx = e.clientX - state.dragStartX;
+        dy = e.clientY - state.dragStartY;
+        state.dragStartX = e.clientX;
+        state.dragStartY = e.clientY;
+      }
+      moveSubtree(state.dragNode.id, dx, dy);
+      let foundTarget = null;
+      document.querySelectorAll('.node-card').forEach(el => {
+        const rect = el.getBoundingClientRect();
+        const nodeId = parseInt(el.dataset.id);
+        if (nodeId === state.dragNode.id || nodeId === 1 || isDescendant(state.dragNode.id, nodeId)) return;
+        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          if (e.clientY > rect.top + rect.height * 0.5) foundTarget = nodeId;
+        }
+      });
+      if (state.dropTargetId !== foundTarget) { state.dropTargetId = foundTarget; renderNodes(); }
+      // 拖拽时更新连线文本位置
+      Object.keys(state.connectionTexts).forEach(connId => {
+        renderConnectionText(parseInt(connId));
+      });
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (isPanning) { isPanning = false; wrapper.style.cursor = ''; }
+    if (state.isDragging) {
+      const draggedNode = state.dragNode;
+      const newParentId = state.dropTargetId;
+      document.querySelectorAll('.dragging-node').forEach(el => el.classList.remove('dragging-node'));
+      if (newParentId !== null) {
+        // 吸附到目标节点
+        const target = state.nodes.find(n => n.id === newParentId);
+        if (target) {
+          draggedNode.parentId = newParentId;
+          if (!target.children) target.children = [];
+          target.children.push(draggedNode.id);
+          // 位置吸附到目标节点右侧
+          draggedNode.x = target.x + 40 + 160;
+          draggedNode.y = target.y;
+          showToast('已吸附到新父节点');
+        }
+      } else {
+        // 未吸附到任何节点，保持自由拖动后的位置
+        showToast('节点已移动');
+      }
+      state.isDragging = false;
+      state.dragNode = null;
+      state.dropTargetId = null;
+      state.dragOriginalParentId = null;
+      state.isFirstDragMove = true;
+      document.getElementById('canvas').classList.remove('dragging');
+      renderAll();
+      saveHistory();
+    }
+  });
+
+  function isDescendant(nodeId, potentialDescendantId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node || !node.children) return false;
+    if (node.children.includes(potentialDescendantId)) return true;
+    return node.children.some(cid => isDescendant(cid, potentialDescendantId));
+  }
+
+  function moveSubtree(nodeId, dx, dy) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    node.x += dx / state.scale;
+    node.y += dy / state.scale;
+    if (node.children) node.children.forEach(cid => moveSubtree(cid, dx, dy));
+  }
+
+  function reparentNode(nodeId, newParentId) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    const oldParent = state.nodes.find(n => n.id === node.parentId);
+    const newParent = state.nodes.find(n => n.id === newParentId);
+    if (!newParent) return;
+    if (oldParent) oldParent.children = oldParent.children.filter(cid => cid !== nodeId);
+    node.parentId = newParentId;
+    newParent.children.push(nodeId);
+    updateDepth(nodeId, (newParent.depth || 0) + 1);
+    relayoutChildren(newParentId);
+  }
+
+  function updateDepth(nodeId, depth) {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    node.depth = depth;
+    if (node.children) node.children.forEach(cid => updateDepth(cid, depth + 1));
+  }
+
+  function getPinchDist(e) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function saveHistory() {
+    const snap = JSON.stringify({ nodes: state.nodes, connections: state.connections });
+    if (state.historyIndex < state.history.length - 1) state.history = state.history.slice(0, state.historyIndex + 1);
+    state.history.push(snap);
+    if (state.history.length > state.maxHistory) { state.history.shift(); } else { state.historyIndex++; }
+  }
+
+  function undo() {
+    if (state.historyIndex <= 0) { showToast('已无可撤销步骤'); return; }
+    state.historyIndex--;
+    restoreHistory();
+    showToast('已撤销');
+  }
+
+  function redo() {
+    if (state.historyIndex >= state.history.length - 1) { showToast('已无可重做步骤'); return; }
+    state.historyIndex++;
+    restoreHistory();
+    showToast('已重做');
+  }
+
+  function restoreHistory() {
+    const d = JSON.parse(state.history[state.historyIndex]);
+    state.nodes = d.nodes;
+    state.connections = d.connections;
+    renderAll();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+      e.shiftKey ? redo() : undo();
+      e.preventDefault();
+    }
+  });
+
+  function showRemarkDetail(nodeId) {
+    document.getElementById('remark-full-content').textContent = state.nodeRemark[nodeId] || '（无备注）';
+    document.getElementById('remark-modal').classList.add('show');
+  }
+
+  document.getElementById('remark-close').addEventListener('click', () => document.getElementById('remark-modal').classList.remove('show'));
+  document.getElementById('depth-alert-close').addEventListener('click', () => document.getElementById('depth-alert').classList.remove('show'));
+  document.querySelectorAll('.modal-overlay').forEach(m => { m.addEventListener('click', (e) => { if (e.target === m) m.classList.remove('show'); }); });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.bubble-menu') && !e.target.closest('.fab')) {
+      document.querySelectorAll('.bubble-menu').forEach(b => b.classList.remove('show'));
+    }
+  });
+
+  // 初始化
+  initMindmap();
+})();
+</script>
+</body>
+</html>
